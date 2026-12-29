@@ -1,5 +1,5 @@
 
-name: Build Android APK
+name: Build BA DEN 3D Adventure APK
 
 on:
   workflow_dispatch:
@@ -10,35 +10,54 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-android-apk
+  cancel-in-progress: true
+
 jobs:
   build:
-    name: Build APK
+    name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
+      # 1. Download source code
       - name: Checkout source
         uses: actions/checkout@v4
 
+      # 2. Install Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '22'
 
-      - name: Setup Java
+      # 3. Install Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
+      # 4. Install Android SDK tools
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
+      # 5. Install project dependencies
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
+      # 6. Install Capacitor
       - name: Install Capacitor
-        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund \
+            @capacitor/core@7 \
+            @capacitor/cli@7 \
+            @capacitor/android@7
 
+      # 7. Create Capacitor configuration
       - name: Create Capacitor config
         run: |
           cat > capacitor.config.json <<'EOF'
@@ -49,24 +68,49 @@ jobs:
           }
           EOF
 
+      # 8. Build web application
       - name: Build web application
         run: npm run build
 
+      # 9. Verify build output
+      - name: Verify web build
+        run: |
+          if [ ! -f "dist/index.html" ]; then
+            echo "ERROR: dist/index.html not found!"
+            exit 1
+          fi
+          echo "Web build successful!"
+
+      # 10. Create Android project
       - name: Add Android platform
         run: npx cap add android
 
+      # 11. Synchronize web assets
       - name: Sync Android
         run: npx cap sync android
 
-      - name: Build APK
+      # 12. Build APK
+      - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew --no-daemon assembleDebug
 
+      # 13. Verify APK
+      - name: Verify APK
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK not found!"
+            exit 1
+          fi
+          ls -lh "$APK"
+
+      # 14. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: BA-DEN-3D-ADVENTURE-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 30
