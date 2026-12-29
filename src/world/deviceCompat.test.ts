@@ -144,3 +144,29 @@ test('evaluateAdaptiveQuality downgrades to ultralow, lowers scale, then suggest
   assert.equal(ok.action, 'none');
   assert.equal(ok.nextStreak, 0);
 });
+
+test('Mali-T830 and below detection triggers extreme low-end optimizations', async () => {
+  const {
+    isLegacyMaliOrBelowRenderer,
+    getOptimizedCameraFar,
+    getOptimizedFrameIntervalMs,
+    getOptimizedPixelRatio,
+  } = await import('./deviceCompat');
+
+  assert.equal(isLegacyMaliOrBelowRenderer('ARM Mali-T830 MP2'), true);
+  assert.equal(isLegacyMaliOrBelowRenderer('Mali-T720'), true);
+  assert.equal(isLegacyMaliOrBelowRenderer('Mali-400 MP'), true);
+  assert.equal(isLegacyMaliOrBelowRenderer('Adreno (TM) 308'), true);
+  assert.equal(isLegacyMaliOrBelowRenderer('PowerVR GE8320'), true);
+  assert.equal(isLegacyMaliOrBelowRenderer('Mali-G78'), false);
+
+  const spec = detectLegacyOrOldMobileSpec({
+    userAgent: 'Mozilla/5.0 (Linux; Android 8.1.0; SM-J730G)',
+    gpuName: 'ARM Mali-T830',
+  });
+  assert.equal(spec.tier, 'ultra-low');
+  assert.equal(spec.isLegacyMali, true);
+  assert.equal(getOptimizedFrameIntervalMs(true), 33);
+  assert.equal(getOptimizedCameraFar({ isLegacyMali: true, isUltraLow: true, isLowSpec: true }), 132);
+  assert.equal(getOptimizedPixelRatio(1, { isLegacyMali: true, isLowSpec: true, isSoftwareGl: false }), 0.45);
+});

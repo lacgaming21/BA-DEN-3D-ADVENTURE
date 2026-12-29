@@ -1,13 +1,21 @@
-import { Clock, Coins, Droplets, Heart, Utensils } from 'lucide-react';
+import { Backpack, Clock, Coins, Droplets, Heart, Utensils } from 'lucide-react';
+import { MAX_INVENTORY_ITEMS } from '../world/inventorySystem';
 import { formatVnd } from '../world/saveSystem';
 import { formatTimePeriodVi, type SurvivalState } from '../world/survivalAndEconomy';
 
 interface SurvivalHudProps {
   survival: SurvivalState;
   activeSaveName: string | null;
+  inventoryCount?: number;
+  onOpenInventory?: () => void;
 }
 
-export function SurvivalHud({ survival, activeSaveName }: SurvivalHudProps) {
+export function SurvivalHud({
+  survival,
+  activeSaveName,
+  inventoryCount = 0,
+  onOpenInventory,
+}: SurvivalHudProps) {
   const hpPct = Math.round(Math.max(0, Math.min(100, survival.hp)));
   const hungerPct = Math.round(Math.max(0, Math.min(100, survival.hunger)));
   const thirstPct = Math.round(Math.max(0, Math.min(100, survival.thirst)));
@@ -67,6 +75,33 @@ export function SurvivalHud({ survival, activeSaveName }: SurvivalHudProps) {
         </span>
         <span className="text-[#a8baa4]">Ngày {survival.dayNumber}</span>
       </div>
+
+      {/* 200-Item Backpack Button */}
+      {onOpenInventory && (
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="hud-inventory-btn"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onOpenInventory();
+          }}
+          className="pointer-events-auto flex items-center justify-between rounded-lg border border-[#eed796]/30 bg-[#18291b]/92 px-2 py-1 text-[11px] font-semibold text-[#f3e6bd] transition hover:border-[#eed796]/60 hover:bg-[#223926]"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Backpack className="h-3.5 w-3.5 text-[#eed796]" />
+            <span>Túi đồ</span>
+          </span>
+          <span
+            data-testid="hud-inventory-count"
+            className={`tabular-nums ${
+              inventoryCount >= MAX_INVENTORY_ITEMS ? 'text-rose-300' : 'text-[#a8cf8c]'
+            }`}
+          >
+            {inventoryCount}/{MAX_INVENTORY_ITEMS} <span className="text-[#b8c7b6]">[B]</span>
+          </span>
+        </button>
+      )}
     </div>
   );
 }

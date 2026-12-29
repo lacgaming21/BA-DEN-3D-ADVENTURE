@@ -14,6 +14,7 @@ export interface DeviceSpecResult {
   isLegacyOs: boolean;
   isSoftwareGl: boolean;
   isWeakGpu: boolean;
+  isLegacyMali: boolean;
   reason: string;
 }
 
@@ -38,6 +39,8 @@ const VERY_OLD_ANDROID_RE = /Android\s*(?:[2-8])(?:\.|\b|;)/i;
 const OLD_IOS_RE = /(?:OS|iPhone OS|CPU OS)\s*(?:[7-9]|1[0-4])_/i;
 const VERY_OLD_IOS_RE = /(?:OS|iPhone OS|CPU OS)\s*(?:[7-9]|1[0-2])_/i;
 const LEGACY_MOBILE_BROWSER_RE = /Opera Mini|UCBrowser|KaiOS|armv7|wv\)|Kindle|PlayBook|BB10/i;
+const LEGACY_MALI_OR_BELOW_RE =
+  /Mali-4\d\d|Mali-T(?:4\d\d|6\d\d|7\d\d|8[0-3]\d)|Mali-G31|Adreno\s*(?:\(TM\)\s*)?(?:2\d\d|3\d\d|40\d|50[4-6])|PowerVR\s*(?:SGX|GE81\d\d|GE830\d|GE8320)|Vivante|VideoCore/i;
 const WEAK_MOBILE_GPU_RE =
   /Mali-4\d\d|Mali-T\d+|Mali-G3\d|Mali-G5[12]|Adreno\s*\(TM\)\s*[2345]\d\d|Adreno\s*[2345]\d\d|PowerVR|SGX\d*|GE8\d+|Vivante|VideoCore|Immersion|Tegra|Apple A(?:[5-9]|10)\b/i;
 const WEAK_DESKTOP_GPU_RE =
@@ -45,6 +48,34 @@ const WEAK_DESKTOP_GPU_RE =
 
 export function isSoftwareGlRenderer(gpuName: string): boolean {
   return SOFTWARE_GL_RE.test(gpuName || '');
+}
+
+export function isLegacyMaliOrBelowRenderer(gpuName: string): boolean {
+  return LEGACY_MALI_OR_BELOW_RE.test(gpuName || '');
+}
+
+export function getOptimizedFrameIntervalMs(isLegacyMali: boolean): number {
+  return isLegacyMali ? 33 : 0; // Cap ~30 FPS on Mali-T830/older to prevent thermal stall & context loss
+}
+
+export function getOptimizedCameraFar(opts: {
+  isLegacyMali: boolean;
+  isUltraLow: boolean;
+  isLowSpec: boolean;
+}): number {
+  if (opts.isLegacyMali) return 132;
+  if (opts.isUltraLow) return 165;
+  if (opts.isLowSpec) return 250;
+  return 520;
+}
+
+export function getOptimizedPixelRatio(
+  renderScale: number,
+  opts: { isLegacyMali: boolean; isLowSpec: boolean; isSoftwareGl: boolean },
+): number {
+  if (opts.isLegacyMali) return Math.min(0.45, Math.max(0.32, renderScale));
+  if (opts.isSoftwareGl || opts.isLowSpec) return Math.min(1, renderScale);
+  return Math.min(2.2, renderScale);
 }
 
 export function detectLegacyOrOldMobileSpec(input: DeviceSpecInput): DeviceSpecResult {
@@ -62,7 +93,8 @@ export function detectLegacyOrOldMobileSpec(input: DeviceSpecInput): DeviceSpecR
   const isOldIos = OLD_IOS_RE.test(ua);
   const isVeryOldIos = VERY_OLD_IOS_RE.test(ua);
   const isLegacyMobileBrowser = LEGACY_MOBILE_BROWSER_RE.test(ua);
-  const isWeakMobileGpu = WEAK_MOBILE_GPU_RE.test(gpuName);
+  const isLegacyMali = isLegacyMaliOrBelowRenderer(gpuName);
+  const isWeakMobileGpu = isLegacyMali || WEAK_MOBILE_GPU_RE.test(gpuName);
   const isWeakDesktopGpu = WEAK_DESKTOP_GPU_RE.test(gpuName);
 
   const isLegacyOs = isLegacyWindows || isLegacyMac || isOldAndroid || isOldIos || isLegacyMobileBrowser;
@@ -80,11 +112,12 @@ export function detectLegacyOrOldMobileSpec(input: DeviceSpecInput): DeviceSpecR
     isWeakMobileGpu ||
     (isMobile && (veryLowRam || lowMobileCores));
 
-  // Ultra-low tier for very old phones, tiny RAM, or legacy mobile GPUs so players don't hit 1 FPS
+  // Ultra-low tier for very old phones, tiny RAM, Mali-T830 & below, or legacy mobile GPUs so players stay smooth
   if (
     isVeryOldAndroid ||
     isVeryOldIos ||
     isLegacyMobileBrowser ||
+    isLegacyMali ||
     isWeakMobileGpu ||
     (isMobile && veryLowRam) ||
     (veryLowRam && veryLowCores)
@@ -95,11 +128,14 @@ export function detectLegacyOrOldMobileSpec(input: DeviceSpecInput): DeviceSpecR
       isLegacyOs,
       isSoftwareGl,
       isWeakGpu,
-      reason: isWeakMobileGpu
-        ? 'Phát hiện GPU điện thoại đời cũ'
-        : veryLowRam
-          ? 'Bộ nhớ RAM thấp (≤ 2GB)'
-          : 'Điện thoại / hệ điều hành đời cũ',
+      isLegacyMali,
+      reason: isLegacyMali
+        ? 'Phát hiện GPU Mali-T830 trở xuống · Đã bật chế độ Siêu tối ưu'
+        : isWeakMobileGpu
+          ? 'Phát hiện GPU điện thoại đời cũ'
+          : veryLowRam
+            ? 'Bộ nhớ RAM thấp (≤ 2GB)'
+            : 'Điện thoại / hệ điều hành đời cũ',
     };
   }
 
@@ -118,6 +154,7 @@ export function detectLegacyOrOldMobileSpec(input: DeviceSpecInput): DeviceSpecR
       isLegacyOs,
       isSoftwareGl,
       isWeakGpu,
+      isLegacyMali: false,
       reason: isLegacyWindows
         ? 'Windows 7 / 8 hoặc máy cấu hình nhẹ'
         : isOldMobile
@@ -134,6 +171,7 @@ export function detectLegacyOrOldMobileSpec(input: DeviceSpecInput): DeviceSpecR
     isLegacyOs: false,
     isSoftwareGl: false,
     isWeakGpu: false,
+    isLegacyMali: false,
     reason: 'Thiết bị đáp ứng tốt đồ họa 3D',
   };
 }
@@ -247,6 +285,7 @@ export function getBrowserDeviceSpec(): DeviceSpecResult {
       isLegacyOs: false,
       isSoftwareGl: false,
       isWeakGpu: false,
+      isLegacyMali: false,
       reason: 'SSR',
     };
   }

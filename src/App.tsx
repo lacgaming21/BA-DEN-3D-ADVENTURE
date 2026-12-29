@@ -74,6 +74,25 @@ import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { SurvivalHud } from './components/SurvivalHud';
 import { Minimap } from './components/Minimap';
 import { ServiceStationModal } from './components/ServiceStationModal';
+import { InventoryModal } from './components/InventoryModal';
+import {
+  ConsumeEffectOverlay,
+  type ActiveConsumeEffect,
+} from './components/ConsumeEffectOverlay';
+import { RestTrailerOverlay } from './components/RestTrailerOverlay';
+import {
+  addItemToInventory,
+  canAddInventoryItem,
+  consumeInventoryItem,
+  dropInventoryItem,
+  getTotalInventoryCount,
+  sanitizeInventory,
+  type InventoryItemEntry,
+} from './world/inventorySystem';
+import type {
+  RestTrailerKind,
+  RestTrailerParticipant,
+} from './world/restTrailerTimeline';
 import {
   DEFAULT_MONEY_VND,
   DEFAULT_START_TIME_MINUTES,
@@ -167,7 +186,7 @@ const CAMERA_LABEL: Record<CameraViewMode, string> = {
 
 const PRESET_LABEL: Record<QualityPreset, string> = {
   canvas2d: '2D · Ko WebGL',
-  ultralow: 'ĐT cũ · Siêu nhẹ',
+  ultralow: 'Mali ≤T830',
   win7: 'Win 7 · FPS Cao',
   performance: 'Mượt (FPS)',
   balanced: 'Cân bằng',
@@ -227,6 +246,18 @@ export default function App() {
   const [storyIntroOpen, setStoryIntroOpen] = useState(false);
   const hasSeenOpeningTrailerRef = useRef<boolean>(false);
   const [activeServiceStation, setActiveServiceStation] = useState<ServiceStationDef | null>(null);
+  const [inventory, setInventory] = useState<InventoryItemEntry[]>([]);
+  const inventoryRef = useRef<InventoryItemEntry[]>(inventory);
+  inventoryRef.current = inventory;
+  const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [consumeEffect, setConsumeEffect] = useState<ActiveConsumeEffect | null>(null);
+  const consumeEffectSeqRef = useRef(0);
+  const [activeRestTrailer, setActiveRestTrailer] = useState<{
+    kind: RestTrailerKind;
+    startTimeMinutes: number;
+    targetTimeMinutes: number;
+    participants: RestTrailerParticipant[];
+  } | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [survival, setSurvival] = useState<SurvivalState>(() => ({
     hp: 100,
@@ -277,6 +308,8 @@ export default function App() {
     whatsNewOpen ||
     adminOpen ||
     storyIntroOpen ||
+    inventoryOpen ||
+    Boolean(activeRestTrailer) ||
     Boolean(saveModalMode) ||
     Boolean(activeServiceStation) ||
     Boolean(multiplayer.playerWarning);
@@ -326,6 +359,12 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [saveToast]);
 
+  useEffect(() => {
+    if (!consumeEffect) return;
+    const t = window.setTimeout(() => setConsumeEffect(null), 1450);
+    return () => window.clearTimeout(t);
+  }, [consumeEffect]);
+
   const activeSaveRecord = activeSlotIndex ? saveSlots[activeSlotIndex - 1] : null;
   const savedSlotCount = saveSlots.filter(Boolean).length;
   const isQuickHighGraphics =
@@ -340,6 +379,7 @@ export default function App() {
       overrideSlot?: SaveSlotIndex | null,
       showToast = false,
       overridePose?: { x: number; y: number; z: number; yaw: number },
+      overrideInventory?: InventoryItemEntry[],
     ) => {
       const targetSlot = overrideSlot ?? activeSlotIndex;
       if (!targetSlot) {
@@ -352,6 +392,7 @@ export default function App() {
       if (!existing) return;
       const st = overrideSurvival ?? survivalRef.current;
       const pose = overridePose ?? lastPoseSnapshotRef.current;
+      const bag = overrideInventory ?? inventoryRef.current;
       const updated = {
         ...existing,
         money: Math.round(st.money),
@@ -361,6 +402,7 @@ export default function App() {
         timeOfDayMinutes: st.timeOfDayMinutes,
         dayNumber: st.dayNumber,
         position: { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw },
+        inventory: bag,
         graphicsMode: isQuickHighGraphics ? ('high' as const) : ('low' as const),
         updatedAt: Date.now(),
       };
@@ -383,6 +425,8 @@ export default function App() {
       isAdminRoomMap ||
       settingsOpen ||
       storyIntroOpen ||
+      inventoryOpen ||
+      Boolean(activeRestTrailer) ||
       Boolean(saveModalMode) ||
       Boolean(activeServiceStation) ||
       Boolean(multiplayer.playerWarning)
@@ -445,6 +489,8 @@ export default function App() {
     isAdminRoomMap,
     settingsOpen,
     storyIntroOpen,
+    inventoryOpen,
+    activeRestTrailer,
     saveModalMode,
     activeServiceStation,
     multiplayer.playerWarning,
@@ -524,6 +570,10 @@ export default function App() {
       };
       survivalRef.current = freshSurvival;
       setSurvival(freshSurvival);
+      inventoryRef.current = [];
+      setInventory([]);
+      setInventoryOpen(false);
+      setActiveRestTrailer(null);
       lastPoseSnapshotRef.current = { ...record.position };
       pendingLoadPoseRef.current = { ...record.position };
       setSaveModalMode(null);
@@ -559,6 +609,11 @@ export default function App() {
       };
       survivalRef.current = loadedSurvival;
       setSurvival(loadedSurvival);
+      const loadedBag = sanitizeInventory(rec.inventory);
+      inventoryRef.current = loadedBag;
+      setInventory(loadedBag);
+      setInventoryOpen(false);
+      setActiveRestTrailer(null);
       lastPoseSnapshotRef.current = { ...rec.position };
       pendingLoadPoseRef.current = { ...rec.position };
       setSaveModalMode(null);
@@ -601,7 +656,51 @@ export default function App() {
 
   const handlePurchaseService = useCallback(
     (item: ServiceMenuItem) => {
-      const res = applyServicePurchase(survivalRef.current, item.effect);
+      const stationKind = activeServiceStation?.kind;
+      const curSurvival = survivalRef.current;
+
+      // Food & drink purchases go into the 200-item backpack instead of consuming instantly
+      if (stationKind === 'food' || stationKind === 'drink') {
+        if (curSurvival.money < item.priceVnd) {
+          setSaveToast('Không đủ tiền để mua món này.');
+          return;
+        }
+        if (!canAddInventoryItem(inventoryRef.current, 1)) {
+          setSaveToast('Túi đồ đã đầy (200/200 món). Hãy ăn/uống hoặc bỏ bớt.');
+          return;
+        }
+        const addRes = addItemToInventory(
+          inventoryRef.current,
+          {
+            itemId: item.id,
+            name: item.name,
+            category: stationKind,
+            effectLabel: item.effectLabel,
+            effect: { ...item.effect, costVnd: 0 },
+          },
+          1,
+        );
+        if (!addRes.ok) {
+          setSaveToast(addRes.reason ?? 'Không thể bỏ vào túi đồ.');
+          return;
+        }
+        const nextSurvival: SurvivalState = {
+          ...curSurvival,
+          money: Math.max(0, curSurvival.money - item.priceVnd),
+        };
+        survivalRef.current = nextSurvival;
+        setSurvival(nextSurvival);
+        inventoryRef.current = addRes.items;
+        setInventory(addRes.items);
+        controlsRef.current?.playConsumeSfx?.('bag');
+        setSaveToast(`Đã bỏ "${item.name}" vào túi đồ (${addRes.totalCount}/200)`);
+        persistCurrentSlot(nextSurvival, activeSlotIndex, false, undefined, addRes.items);
+        return;
+      }
+
+      // Hammock nap & overnight campfire apply stats and trigger animated trailers
+      const startTime = curSurvival.timeOfDayMinutes;
+      const res = applyServicePurchase(curSurvival, item.effect);
       if (!res.ok) {
         setSaveToast(res.reason ?? 'Không đủ tiền.');
         return;
@@ -610,11 +709,105 @@ export default function App() {
       setSurvival(res.next);
       controlsRef.current?.setTimeOfDay(res.next.timeOfDayMinutes);
       setActiveServiceStation(null);
-      setSaveToast(`Đã dùng ${item.name} (-${formatVnd(item.priceVnd)})`);
       persistCurrentSlot(res.next, activeSlotIndex, false);
+
+      const selfParticipant: RestTrailerParticipant = {
+        id: multiplayer.selfId || 'local-player',
+        name: activeSaveRecord?.playerName ?? multiplayer.identity.name,
+        color: activeSaveRecord?.playerColor ?? multiplayer.identity.color,
+        isPlayer: true,
+      };
+
+      if (stationKind === 'hammock') {
+        setActiveRestTrailer({
+          kind: 'hammock',
+          startTimeMinutes: startTime,
+          targetTimeMinutes: res.next.timeOfDayMinutes,
+          participants: [selfParticipant],
+        });
+        setSaveToast(`Đang nghỉ trưa tại Cafe Võng (-${formatVnd(item.priceVnd)})`);
+        return;
+      }
+
+      if (stationKind === 'camp') {
+        const peerParticipants: RestTrailerParticipant[] = multiplayer.onlinePlayers
+          .filter((p) => p.id !== multiplayer.selfId)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            color: p.color,
+            isPlayer: false,
+          }));
+        setActiveRestTrailer({
+          kind: 'camp_gathering',
+          startTimeMinutes: startTime,
+          targetTimeMinutes: res.next.timeOfDayMinutes,
+          participants: [selfParticipant, ...peerParticipants],
+        });
+        setSaveToast(
+          `Bắt đầu lửa trại đêm (${peerParticipants.length + 1} người) (-${formatVnd(item.priceVnd)})`,
+        );
+        return;
+      }
+
+      setSaveToast(`Đã dùng ${item.name} (-${formatVnd(item.priceVnd)})`);
       focusViewportCanvas();
     },
-    [activeSlotIndex, focusViewportCanvas, persistCurrentSlot],
+    [
+      activeSaveRecord?.playerColor,
+      activeSaveRecord?.playerName,
+      activeServiceStation?.kind,
+      activeSlotIndex,
+      focusViewportCanvas,
+      multiplayer.identity.color,
+      multiplayer.identity.name,
+      multiplayer.onlinePlayers,
+      multiplayer.selfId,
+      persistCurrentSlot,
+    ],
+  );
+
+  const handleConsumeInventoryItem = useCallback(
+    (itemId: string) => {
+      const res = consumeInventoryItem(inventoryRef.current, itemId);
+      if (!res.ok || !res.consumed) {
+        setSaveToast(res.reason ?? 'Không thể sử dụng vật phẩm.');
+        return;
+      }
+      const statRes = applyServicePurchase(survivalRef.current, {
+        ...res.consumed.effect,
+        costVnd: 0,
+      });
+      inventoryRef.current = res.items;
+      setInventory(res.items);
+      survivalRef.current = statRes.next;
+      setSurvival(statRes.next);
+      controlsRef.current?.playConsumeSfx?.(res.consumed.category);
+      consumeEffectSeqRef.current += 1;
+      setConsumeEffect({
+        id: consumeEffectSeqRef.current,
+        category: res.consumed.category,
+        itemName: res.consumed.name,
+        effectLabel: res.consumed.effectLabel,
+      });
+      setSaveToast(
+        `${res.consumed.category === 'food' ? 'Đã ăn' : 'Đã uống'} ${res.consumed.name} · ${res.consumed.effectLabel}`,
+      );
+      persistCurrentSlot(statRes.next, activeSlotIndex, false, undefined, res.items);
+    },
+    [activeSlotIndex, persistCurrentSlot],
+  );
+
+  const handleDropInventoryItem = useCallback(
+    (itemId: string) => {
+      const res = dropInventoryItem(inventoryRef.current, itemId, 1);
+      if (!res.ok) return;
+      inventoryRef.current = res.items;
+      setInventory(res.items);
+      setSaveToast(`Đã bỏ 1 món (${res.totalCount}/200)`);
+      persistCurrentSlot(undefined, activeSlotIndex, false, undefined, res.items);
+    },
+    [activeSlotIndex, persistCurrentSlot],
   );
 
   useEffect(() => {
@@ -832,7 +1025,34 @@ export default function App() {
         return;
       }
 
+      if (
+        (e.code === 'KeyB' || e.code === 'KeyI') &&
+        phase === 'playing' &&
+        !isAdminRoomMap &&
+        !settingsOpen &&
+        !storyIntroOpen &&
+        !activeRestTrailer &&
+        !e.repeat
+      ) {
+        e.preventDefault();
+        if (document.pointerLockElement) document.exitPointerLock?.();
+        setInventoryOpen((prev) => !prev);
+        return;
+      }
+
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (activeRestTrailer) {
+          e.preventDefault();
+          setActiveRestTrailer(null);
+          focusViewportCanvas();
+          return;
+        }
+        if (inventoryOpen) {
+          e.preventDefault();
+          setInventoryOpen(false);
+          focusViewportCanvas();
+          return;
+        }
         if (activeServiceStation) {
           e.preventDefault();
           setActiveServiceStation(null);
@@ -878,8 +1098,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, [
     phase,
+    isAdminRoomMap,
     settingsOpen,
     chatOpen,
+    inventoryOpen,
+    activeRestTrailer,
     activeServiceStation,
     saveModalMode,
     storyIntroOpen,
@@ -1709,12 +1932,17 @@ export default function App() {
             </div>
           )}
 
-          {/* Top-Left Survival & Currency HUD (HP / Hunger / Thirst / VND / Clock) */}
-          {!isAdminRoomMap && !trailerActive && !storyIntroOpen && !settingsOpen && (
+          {/* Top-Left Survival & Currency HUD (HP / Hunger / Thirst / VND / Clock / Bag) */}
+          {!isAdminRoomMap && !trailerActive && !storyIntroOpen && !activeRestTrailer && !settingsOpen && (
             <div className="pointer-events-none fixed left-2.5 top-[50px] z-20 sm:left-4 sm:top-[58px]">
               <SurvivalHud
                 survival={survival}
                 activeSaveName={activeSaveRecord?.saveName ?? null}
+                inventoryCount={getTotalInventoryCount(inventory)}
+                onOpenInventory={() => {
+                  if (document.pointerLockElement) document.exitPointerLock?.();
+                  setInventoryOpen(true);
+                }}
               />
             </div>
           )}
@@ -1730,7 +1958,7 @@ export default function App() {
           )}
 
           {/* Bottom-Center Minimap */}
-          {!isAdminRoomMap && !trailerActive && !storyIntroOpen && !cableRideInfo?.active && !settingsOpen && (
+          {!isAdminRoomMap && !trailerActive && !storyIntroOpen && !activeRestTrailer && !cableRideInfo?.active && !settingsOpen && (
             <div className="pointer-events-none fixed bottom-2.5 left-1/2 -translate-x-1/2 z-20 sm:bottom-3.5">
               <Minimap
                 playerX={hud.x}
@@ -2171,9 +2399,49 @@ export default function App() {
         <ServiceStationModal
           station={activeServiceStation}
           survival={survival}
+          inventoryCount={getTotalInventoryCount(inventory)}
+          onOpenInventory={() => {
+            setActiveServiceStation(null);
+            setInventoryOpen(true);
+          }}
           onSelect={handlePurchaseService}
           onClose={() => {
             setActiveServiceStation(null);
+            focusViewportCanvas();
+          }}
+        />
+      )}
+
+      {/* 200-Item Backpack Inventory Modal */}
+      <InventoryModal
+        open={inventoryOpen}
+        items={inventory}
+        onConsume={handleConsumeInventoryItem}
+        onDropOne={handleDropInventoryItem}
+        onClose={() => {
+          setInventoryOpen(false);
+          focusViewportCanvas();
+        }}
+      />
+
+      {/* Eat / Drink Visual Feedback Overlay */}
+      <ConsumeEffectOverlay
+        effect={consumeEffect}
+        lowSpec={
+          graphicsSettings.preset === 'ultralow' ||
+          graphicsSettings.preset === 'canvas2d'
+        }
+      />
+
+      {/* Hammock Nap & Dynamic Campfire Gathering Animated Trailers */}
+      {activeRestTrailer && (
+        <RestTrailerOverlay
+          kind={activeRestTrailer.kind}
+          startTimeMinutes={activeRestTrailer.startTimeMinutes}
+          targetTimeMinutes={activeRestTrailer.targetTimeMinutes}
+          participants={activeRestTrailer.participants}
+          onComplete={() => {
+            setActiveRestTrailer(null);
             focusViewportCanvas();
           }}
         />

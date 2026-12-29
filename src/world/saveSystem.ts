@@ -1,4 +1,5 @@
 import { formatTimePeriodVi, getTimePeriod, type DayPeriodVi } from './survivalAndEconomy';
+import { sanitizeInventory, type InventoryItemEntry } from './inventorySystem';
 
 export const SAVE_STORAGE_KEY = 'nui_ba_den_saves_v1';
 export const MAX_SAVE_SLOTS = 5;
@@ -31,6 +32,7 @@ export interface SaveSlotRecord {
     yaw: number;
   };
   graphicsMode: QuickGraphicsMode;
+  inventory?: InventoryItemEntry[];
   updatedAt: number;
 }
 
@@ -158,6 +160,7 @@ export function sanitizeSaveRecord(raw: unknown): SaveSlotRecord | null {
         : 1,
     position: { x, y, z, yaw },
     graphicsMode: obj.graphicsMode === 'low' ? 'low' : 'high',
+    inventory: sanitizeInventory(obj.inventory),
     updatedAt:
       typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
         ? obj.updatedAt
@@ -187,6 +190,7 @@ export function createNewSaveRecord(opts: {
     dayNumber: 1,
     position: { ...DEFAULT_SPAWN_POSE },
     graphicsMode: opts.graphicsMode ?? 'high',
+    inventory: [],
     updatedAt: opts.nowMs ?? Date.now(),
   };
 }

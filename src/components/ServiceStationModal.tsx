@@ -1,4 +1,5 @@
-import { Coffee, Coins, CupSoda, Tent, UtensilsCrossed, X } from 'lucide-react';
+import { Backpack, Coffee, Coins, CupSoda, Tent, UtensilsCrossed, X } from 'lucide-react';
+import { MAX_INVENTORY_ITEMS } from '../world/inventorySystem';
 import { formatVnd } from '../world/saveSystem';
 import {
   SERVICE_STATION_BADGE_LABEL,
@@ -10,6 +11,8 @@ import type { SurvivalState } from '../world/survivalAndEconomy';
 interface ServiceStationModalProps {
   station: ServiceStationDef;
   survival: SurvivalState;
+  inventoryCount?: number;
+  onOpenInventory?: () => void;
   onSelect: (item: ServiceMenuItem) => void;
   onClose: () => void;
 }
@@ -17,9 +20,13 @@ interface ServiceStationModalProps {
 export function ServiceStationModal({
   station,
   survival,
+  inventoryCount = 0,
+  onOpenInventory,
   onSelect,
   onClose,
 }: ServiceStationModalProps) {
+  const isBagItemStation = station.kind === 'food' || station.kind === 'drink';
+  const bagFull = isBagItemStation && inventoryCount >= MAX_INVENTORY_ITEMS;
   const Icon =
     station.kind === 'food'
       ? UtensilsCrossed
@@ -47,7 +54,11 @@ export function ServiceStationModal({
               <h3 className="font-display text-lg font-bold text-[#fff8e6]">
                 {station.name}
               </h3>
-              <p className="text-[11px] text-[#c7d3c2]">{station.subtitle}</p>
+              <p className="text-[11px] text-[#c7d3c2]">
+                {isBagItemStation
+                  ? `${station.subtitle} · Mua xong sẽ bỏ vào túi đồ`
+                  : station.subtitle}
+              </p>
             </div>
           </div>
           <button
@@ -60,17 +71,40 @@ export function ServiceStationModal({
           </button>
         </div>
 
-        <div className="mt-3 flex items-center justify-between rounded-lg border border-white/10 bg-black/25 px-3 py-1.5 text-xs">
-          <span className="text-[#c5d1c0]">Số dư hiện có</span>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/25 px-3 py-1.5 text-xs">
           <span className="inline-flex items-center gap-1 font-bold tabular-nums text-[#f3d67d]">
             <Coins className="h-3.5 w-3.5" />
             {formatVnd(survival.money)}
           </span>
+          {isBagItemStation && (
+            <button
+              type="button"
+              data-testid="service-open-bag-btn"
+              onClick={onOpenInventory}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold tabular-nums transition ${
+                bagFull
+                  ? 'border-rose-400/50 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                  : 'border-[#eed796]/35 bg-[#eed796]/12 text-[#eed796] hover:bg-[#eed796]/22'
+              }`}
+            >
+              <Backpack className="h-3 w-3" />
+              <span>
+                Túi đồ {inventoryCount}/{MAX_INVENTORY_ITEMS}
+              </span>
+            </button>
+          )}
         </div>
+
+        {bagFull && (
+          <div className="mt-2 rounded-lg border border-rose-400/35 bg-rose-500/15 px-3 py-1.5 text-[11px] font-medium text-rose-200">
+            Túi đồ đã đầy ({MAX_INVENTORY_ITEMS}/{MAX_INVENTORY_ITEMS}). Hãy mở túi ăn/uống hoặc bỏ bớt món trước khi mua thêm.
+          </div>
+        )}
 
         <div className="mt-3 space-y-2">
           {station.items.map((item) => {
             const canAfford = survival.money >= item.priceVnd;
+            const disabled = !canAfford || bagFull;
             return (
               <div
                 key={item.id}
@@ -85,23 +119,38 @@ export function ServiceStationModal({
                 </div>
                 <button
                   type="button"
-                  disabled={!canAfford}
+                  disabled={disabled}
                   data-testid={`buy-service-${item.id}`}
                   onClick={() => onSelect(item)}
                   className={`shrink-0 rounded-lg px-3 py-2 text-xs font-semibold tabular-nums transition ${
-                    canAfford
+                    !disabled
                       ? 'bg-[#eed796] text-[#132115] hover:bg-[#f6e3a8]'
                       : 'cursor-not-allowed bg-white/10 text-white/40'
                   }`}
                 >
-                  {formatVnd(item.priceVnd)}
+                  <div>{formatVnd(item.priceVnd)}</div>
+                  {isBagItemStation && (
+                    <div className="text-[10px] font-medium opacity-80">+ Vào túi</div>
+                  )}
                 </button>
               </div>
             );
           })}
         </div>
 
-        <div className="mt-4 flex justify-end">
+        <div className="mt-4 flex items-center justify-between gap-2">
+          {isBagItemStation && onOpenInventory ? (
+            <button
+              type="button"
+              onClick={onOpenInventory}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#eed796]/35 bg-[#eed796]/12 px-3 py-1.5 text-xs font-semibold text-[#eed796] hover:bg-[#eed796]/22"
+            >
+              <Backpack className="h-3.5 w-3.5" />
+              Mở Túi đồ [B]
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}

@@ -102,7 +102,7 @@ export function applyQualityPreset(
       preset,
       lightingEngine: 'standard',
       dlssMode: 'off',
-      renderScale: 0.5,
+      renderScale: INITIAL_DEVICE_SPEC.isLegacyMali ? 0.4 : 0.45 as SupportedRenderScale,
       textureQuality: 'lite',
       shadowResolution: 0,
       bloomEnabled: false,
@@ -512,7 +512,7 @@ export function GraphicsSettingsModal({
             {(
               [
                 ['canvas2d', '2D · Ko WebGL'],
-                ['ultralow', 'ĐT cũ · Siêu nhẹ'],
+                ['ultralow', 'Mali ≤T830'],
                 ['win7', 'Win 7 · FPS Cao'],
                 ['performance', 'Mượt (FPS)'],
                 ['balanced', 'Cân bằng'],
@@ -545,7 +545,7 @@ export function GraphicsSettingsModal({
           )}
           {settings.preset === 'ultralow' && (
             <p className="mt-1.5 text-[11px] text-[#a8cf8c]">
-              Chế độ Điện thoại cũ / Siêu nhẹ: render 0.5×, texture 128px siêu tốc, bầu trời gọn, tắt hậu kỳ/bóng đổ/normal map để thoát cảnh 1 FPS.
+              Tối ưu cực mạnh cho <b>Mali-T830 trở xuống / ĐT cũ</b>: render 0.4×–0.45×, tắt tone mapping/bóng đổ/blur/hạt/cỏ phụ, thu gọn tầm nhìn sương mù, texture 128px và khóa nhịp ~30 FPS để máy mát và mượt.
             </p>
           )}
           {settings.preset === 'win7' && (

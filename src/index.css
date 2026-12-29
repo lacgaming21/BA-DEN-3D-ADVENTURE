@@ -38,3 +38,26 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes consumeFlash {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes consumeBadge {
+  0% { opacity: 0; transform: translateY(16px) scale(0.92); }
+  18% { opacity: 1; transform: translateY(0) scale(1.04); }
+  75% { opacity: 1; transform: translateY(-10px) scale(1); }
+  100% { opacity: 0; transform: translateY(-28px) scale(0.96); }
+}
+
+@keyframes consumeParticle {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) scale(0.25); }
+}
+
+body[data-gpu-tier='mali-ultra'] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}

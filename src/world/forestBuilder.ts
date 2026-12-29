@@ -95,10 +95,11 @@ export function buildForestScene(
   let ultraLowActive = initialUltraLow && !isSoftwareGl;
   let lowSpecActive = initialLowSpec || ultraLowActive || isSoftwareGl;
   const shadowCasterMeshes: THREE.Object3D[] = [];
+  const decorFoliageMeshes: THREE.Object3D[] = [];
 
   const fogColor = new THREE.Color(0xd7e7db);
   scene.background = fogColor;
-  scene.fog = new THREE.FogExp2(0xd7e7db, ultraLowActive ? 0.0068 : lowSpecActive ? 0.005 : 0.0042);
+  scene.fog = new THREE.FogExp2(0xd7e7db, ultraLowActive ? 0.0092 : lowSpecActive ? 0.0054 : 0.0042);
 
   // Skip heavy PMREM environment baking on real ultra-low mobile devices (saves shader compile & VRAM)
   let envTex: THREE.Texture | null = null;
@@ -748,6 +749,8 @@ transformed.z += cos(uWindTime * 1.15 + windPhase * 0.85) * windAmp * 0.72;`,
     fernIM.instanceMatrix.needsUpdate = true;
     if (fernIM.instanceColor) fernIM.instanceColor.needsUpdate = true;
     fernIM.computeBoundingSphere();
+    fernIM.visible = !ultraLowActive;
+    decorFoliageMeshes.push(fernIM);
     scene.add(fernIM);
   }
 
@@ -823,6 +826,9 @@ transformed.z += cos(uWindTime * 1.15 + windPhase * 0.85) * windAmp * 0.72;`,
     if (petalIM.instanceColor) petalIM.instanceColor.needsUpdate = true;
     stemIM.computeBoundingSphere();
     petalIM.computeBoundingSphere();
+    stemIM.visible = !ultraLowActive;
+    petalIM.visible = !ultraLowActive;
+    decorFoliageMeshes.push(stemIM, petalIM);
     scene.add(stemIM, petalIM);
   }
 
@@ -1935,6 +1941,12 @@ transformed.z += cos(uWindTime * 1.15 + windPhase * 0.85) * windAmp * 0.72;`,
     if (ultraLowActive === next) return;
     ultraLowActive = next;
     if (next) lowSpecActive = true;
+    for (let i = 0; i < decorFoliageMeshes.length; i += 1) {
+      decorFoliageMeshes[i].visible = !next;
+    }
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.density = next ? 0.0092 : lowSpecActive ? 0.0054 : 0.0042;
+    }
     syncDetailMaps();
     applyCombinedLighting();
   };
@@ -1994,11 +2006,13 @@ transformed.z += cos(uWindTime * 1.15 + windPhase * 0.85) * windAmp * 0.72;`,
       playerGondolaGroup.visible = false;
     }
 
-    // Gentle waterwheel spray & ripple rings in brook
-    wheelSplashCooldown -= dt;
-    if (wheelSplashCooldown <= 0) {
-      wheelSplashCooldown = 0.32;
-      spawnWaterSplash(wheelX - 0.35, WATER_SURFACE_Y, wheelZ - 0.6, 5, true);
+    // Gentle waterwheel spray & ripple rings in brook (skip on ultra-low Mali-T830)
+    if (!ultraLowActive) {
+      wheelSplashCooldown -= dt;
+      if (wheelSplashCooldown <= 0) {
+        wheelSplashCooldown = 0.32;
+        spawnWaterSplash(wheelX - 0.35, WATER_SURFACE_Y, wheelZ - 0.6, 5, true);
+      }
     }
 
     // Gentle boat bobbing on lake

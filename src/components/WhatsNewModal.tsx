@@ -14,9 +14,21 @@ interface UpdateRelease {
 
 const RELEASES: readonly UpdateRelease[] = [
   {
-    version: 'v2.9 · Cốt Truyện Xe Buýt, Phòng Soát Vé & Phân Quyền Owner',
+    version: 'v3.0 · Trailer Võng/Lửa Trại, Túi Đồ 200 Món & Tối Ưu Mali-T830',
     dateLabel: 'Mới nhất',
     badge: 'bg-[#eed796] text-[#182419]',
+    items: [
+      'Trailer ngủ võng hoạt họa khi nghỉ trưa tại Cafe Võng Hồ Thủy Dương: nhịp võng đung đưa êm ái, nắng trưa ngả vàng sang 14:30 chiều.',
+      'Trailer tụ họp lửa trại qua đêm tùy biến theo số người thực tế trong phòng (1 mình yên bình, nhóm nhỏ ấm cúng hoặc tụ họp đông vui tới 8 người).',
+      'Túi đồ hành trang chứa tối đa 200 món (phím tắt [B]/[I] hoặc nút Túi đồ trên HUD), tự động lưu theo từng ô save{tên}. Mua đồ ăn & nước uống sẽ bỏ vào túi, khi ăn/uống có hiệu ứng hình ảnh và âm thanh riêng.',
+      'Tối ưu hóa cực mạnh cho dòng GPU yếu Mali-T830 trở xuống (tắt mờ hậu kỳ/backdrop-blur, giảm DPR & tầm nhìn hợp lý, giới hạn nhiệt độ 30 FPS ổn định, ẩn cỏ trang trí nặng).',
+      'Di dời Khu Cắm Trại ra bãi cỏ trống thoáng và Quán Nước Giải Khát Chùa Bà khỏi khu cầu thang.',
+    ],
+  },
+  {
+    version: 'v2.9 · Cốt Truyện Xe Buýt, Phòng Soát Vé & Phân Quyền Owner',
+    dateLabel: 'Đã ra mắt',
+    badge: 'bg-[#a8cf8c]/25 text-[#c7eba9]',
     items: [
       'Cốt truyện Trailer mở đầu hoạt họa: từng du khách xếp hàng bước lên xe buýt Núi Bà Đen Express, xe chạy tới cổng khu du lịch rồi dừng tại phòng soát vé.',
       'Đưa vé tương tác ngay tại Phòng Soát Vé (bấm "Đưa vé qua cửa" hoặc phím E / Enter / Space) để đóng dấu HỢP LỆ, mở thanh chắn và bước vào thế giới 3D.',

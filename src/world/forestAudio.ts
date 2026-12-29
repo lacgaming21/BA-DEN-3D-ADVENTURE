@@ -544,6 +544,105 @@ export class ForestAudioEngine {
     osc.stop(t + 0.19);
   }
 
+  public playBagAdd(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !canPlaySfx(this.muted, this.paused, this.prefs.sfxEnabled) ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, t);
+    osc.frequency.exponentialRampToValueAtTime(780, t + 0.08);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.09, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.15);
+  }
+
+  public playEatCrunch(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !canPlaySfx(this.muted, this.paused, this.prefs.sfxEnabled) ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
+    const t = this.ctx.currentTime;
+    // Two soft crunch bursts + warm chime
+    for (let i = 0; i < 2; i += 1) {
+      const bt = t + i * 0.13;
+      const bufLen = Math.floor(this.ctx.sampleRate * 0.065);
+      const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let j = 0; j < bufLen; j += 1) {
+        data[j] = (Math.random() * 2 - 1) * (1 - j / bufLen);
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1100 + i * 280;
+      filter.Q.value = 1.6;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.11, bt);
+      gain.gain.exponentialRampToValueAtTime(0.001, bt + 0.065);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(bt);
+    }
+    const chime = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    chime.type = 'triangle';
+    chime.frequency.setValueAtTime(587, t + 0.22);
+    chime.frequency.exponentialRampToValueAtTime(880, t + 0.36);
+    cg.gain.setValueAtTime(0.001, t + 0.22);
+    cg.gain.linearRampToValueAtTime(0.065, t + 0.24);
+    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+    chime.connect(cg);
+    cg.connect(this.masterGain);
+    chime.start(t + 0.22);
+    chime.stop(t + 0.44);
+  }
+
+  public playDrinkSip(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !canPlaySfx(this.muted, this.paused, this.prefs.sfxEnabled) ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
+    const t = this.ctx.currentTime;
+    // Rising liquid bubble gulps
+    [0, 0.14, 0.26].forEach((off, idx) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'sine';
+      const base = 320 + idx * 120;
+      osc.frequency.setValueAtTime(base, t + off);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.9, t + off + 0.09);
+      gain.gain.setValueAtTime(0.001, t + off);
+      gain.gain.linearRampToValueAtTime(0.09, t + off + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + off + 0.11);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(t + off);
+      osc.stop(t + off + 0.12);
+    });
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close().catch(() => {});

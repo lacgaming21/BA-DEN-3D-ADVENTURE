@@ -60,6 +60,10 @@ import {
 import {
   detectLegacyOrOldMobileSpec,
   evaluateAdaptiveQuality,
+  getOptimizedCameraFar,
+  getOptimizedFrameIntervalMs,
+  getOptimizedPixelRatio,
+  isLegacyMaliOrBelowRenderer,
   isSoftwareGlRenderer,
   type SupportedRenderScale,
 } from '../world/deviceCompat';
@@ -142,6 +146,7 @@ export interface ViewportControlHandle {
   teleportToSpot: (x: number, z: number, yaw: number, label: string) => void;
   teleportToExactPose: (x: number, y: number, z: number, yaw: number) => void;
   setTimeOfDay: (minutes: number) => void;
+  playConsumeSfx?: (kind: 'bag' | 'food' | 'drink') => void;
   toggleRideVehicle: () => void;
   throwOrb: () => void;
   triggerJump: () => void;
@@ -427,18 +432,30 @@ export function ForestViewport({
     audioRef.current = audio;
 
     const initSettings = settingsRef.current;
+    let activeMaliLegacy =
+      !isSoftwareGl &&
+      (isLegacyMaliOrBelowRenderer(gpuName) || initSettings.preset === 'ultralow');
     let activeUltraLow =
-      !isSoftwareGl && (isUltraLowGpu || initSettings.preset === 'ultralow');
+      !isSoftwareGl && (isUltraLowGpu || activeMaliLegacy || initSettings.preset === 'ultralow');
     let activeLowSpec =
       isLowSpecEnv ||
       activeUltraLow ||
       initSettings.preset === 'win7' ||
       initSettings.preset === 'performance';
 
+    if (activeMaliLegacy) {
+      document.body.dataset.gpuTier = 'mali-ultra';
+    } else if (document.body.dataset.gpuTier === 'mali-ultra') {
+      delete document.body.dataset.gpuTier;
+    }
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: !activeLowSpec,
+        alpha: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
         powerPreference: activeUltraLow ? 'low-power' : 'high-performance',
         precision: activeUltraLow ? 'mediump' : 'highp',
       });
@@ -450,12 +467,14 @@ export function ForestViewport({
     }
 
     const resolvePixelRatio = (s: GraphicsSettings) =>
-      isSoftwareGl || activeLowSpec
-        ? Math.min(1, s.renderScale)
-        : Math.min(2.2, s.renderScale);
+      getOptimizedPixelRatio(s.renderScale, {
+        isLegacyMali: activeMaliLegacy,
+        isLowSpec: activeLowSpec,
+        isSoftwareGl,
+      });
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = activeMaliLegacy ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.setPixelRatio(resolvePixelRatio(initSettings));
     renderer.shadowMap.enabled = !activeLowSpec && initSettings.shadowResolution > 0;
@@ -480,7 +499,11 @@ export function ForestViewport({
       64,
       initW / initH,
       0.1,
-      activeUltraLow ? 195 : activeLowSpec ? 260 : 520,
+      getOptimizedCameraFar({
+        isLegacyMali: activeMaliLegacy,
+        isUltraLow: activeUltraLow,
+        isLowSpec: activeLowSpec,
+      }),
     );
     camera.rotation.order = 'YXZ';
 
@@ -530,18 +553,30 @@ export function ForestViewport({
             : 256;
 
     const applySettings = (s: GraphicsSettings) => {
-      activeUltraLow = !isSoftwareGl && s.preset === 'ultralow';
+      activeMaliLegacy =
+        !isSoftwareGl && (isLegacyMaliOrBelowRenderer(gpuName) || s.preset === 'ultralow');
+      activeUltraLow = !isSoftwareGl && (activeMaliLegacy || s.preset === 'ultralow');
       activeLowSpec =
         isSoftwareGl ||
         activeUltraLow ||
         s.preset === 'win7' ||
         s.preset === 'performance';
+      if (activeMaliLegacy) {
+        document.body.dataset.gpuTier = 'mali-ultra';
+      } else if (document.body.dataset.gpuTier === 'mali-ultra') {
+        delete document.body.dataset.gpuTier;
+      }
+      renderer.toneMapping = activeMaliLegacy ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
       const pr = resolvePixelRatio(s);
       renderer.setPixelRatio(pr);
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
       renderer.setSize(w, h);
-      const desiredFar = activeUltraLow ? 195 : activeLowSpec ? 260 : 520;
+      const desiredFar = getOptimizedCameraFar({
+        isLegacyMali: activeMaliLegacy,
+        isUltraLow: activeUltraLow,
+        isLowSpec: activeLowSpec,
+      });
       if (camera.far !== desiredFar) {
         camera.far = desiredFar;
         camera.updateProjectionMatrix();
@@ -1092,6 +1127,13 @@ export function ForestViewport({
       forestScene.setTimeOfDay(minutes);
     };
 
+    const playConsumeSfx = (kind: 'bag' | 'food' | 'drink') => {
+      audio.unlock();
+      if (kind === 'bag') audio.playBagAdd();
+      else if (kind === 'food') audio.playEatCrunch();
+      else audio.playDrinkSip();
+    };
+
     const throwOrb = () => {
       if (phaseRef.current !== 'playing') return;
       if (throwCooldown > 0) return;
@@ -1196,6 +1238,7 @@ export function ForestViewport({
       teleportToSpot,
       teleportToExactPose,
       setTimeOfDay,
+      playConsumeSfx,
       toggleRideVehicle,
       throwOrb,
       triggerJump,
@@ -1504,9 +1547,16 @@ export function ForestViewport({
       }
     };
 
+    let lastMaliRenderMs = 0;
     const tick = () => {
       if (disposed) return;
       const nowMs = performance.now();
+      const targetInterval = getOptimizedFrameIntervalMs(activeMaliLegacy);
+      if (targetInterval > 0 && nowMs - lastMaliRenderMs < targetInterval) {
+        frameId = requestAnimationFrame(tick);
+        return;
+      }
+      lastMaliRenderMs = nowMs;
       const frameDeltaMs = nowMs - lastTimeMs;
       lastTimeMs = nowMs;
       const rawDt = frameDeltaMs / 1000;
