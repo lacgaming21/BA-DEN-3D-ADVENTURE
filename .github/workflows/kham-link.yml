@@ -1,0 +1,20 @@
+name: Kham link 123456.vn
+on:
+  deployment_status:
+  workflow_dispatch:
+jobs:
+  kham:
+    if: github.event_name == 'workflow_dispatch' || github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kham link sau khi deploy
+        env:
+          TOKEN: ${{ secrets.VN123456_TOKEN }}
+          URL: ${{ github.event.deployment_status.environment_url || vars.APP_URL }}
+        run: |
+          payload=$(jq -n --arg url "$URL" '{url: $url, toi_la_chu: true}')
+          res=$(curl -sS -X POST https://123456.vn/api/v1/kham-link \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            -d "$payload")
+          echo "$res" | jq -r '.tom_tat // .error'
+          echo "$res" | jq -e '.dat == true' > /dev/null

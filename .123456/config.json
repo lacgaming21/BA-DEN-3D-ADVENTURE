@@ -1,0 +1,22 @@
+{
+  "language": "vi",
+  "enabled": true,
+  "block_dangerous_commands": true,
+  "block_wasteful_reads": true,
+  "check_after_edit": true,
+  "done_check": {
+    "enabled": true,
+    "build": false,
+    "lint": true,
+    "commands": [],
+    "max_rounds": 3,
+    "timeout_seconds": 180
+  },
+  "loop_guard": true,
+  "duplicates": true,
+  "npm_packages": true,
+  "deprecated_apis": true,
+  "max_file_lines": 400,
+  "allow_commands": [],
+  "ignore": []
+}

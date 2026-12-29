@@ -1,0 +1,16 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+data/
+# 123456 guard (dữ liệu cục bộ)
+.123456/state.json
+.123456/log.jsonl*
+.123456/index.json
+.123456/snap/
+.123456/*.tmp
+.123456/health.json

@@ -1,0 +1,45 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.123456/guard.mjs\" hook codex PreToolUse",
+            "commandWindows": "node .123456\\guard.mjs hook codex PreToolUse",
+            "timeout": 30,
+            "statusMessage": "123456 command check"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.123456/guard.mjs\" hook codex PostToolUse",
+            "commandWindows": "node .123456\\guard.mjs hook codex PostToolUse",
+            "timeout": 60,
+            "statusMessage": "123456 edit review"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.123456/guard.mjs\" hook codex Stop",
+            "commandWindows": "node .123456\\guard.mjs hook codex Stop",
+            "timeout": 600,
+            "statusMessage": "123456 done check"
+          }
+        ]
+      }
+    ]
+  }
+}

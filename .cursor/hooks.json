@@ -1,0 +1,31 @@
+{
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "node .123456/guard.mjs hook cursor beforeShellExecution",
+        "timeout": 30
+      }
+    ],
+    "beforeReadFile": [
+      {
+        "command": "node .123456/guard.mjs hook cursor beforeReadFile",
+        "timeout": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "node .123456/guard.mjs hook cursor postToolUse",
+        "matcher": "Write|Shell",
+        "timeout": 60
+      }
+    ],
+    "stop": [
+      {
+        "command": "node .123456/guard.mjs hook cursor stop",
+        "timeout": 600,
+        "loop_limit": 3
+      }
+    ]
+  },
+  "version": 1
+}

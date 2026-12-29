@@ -1,0 +1,6 @@
+{
+  "name": "Núi Bà Đen & Di Tích Lịch Sử",
+  "description": "Ứng dụng web khám phá khu rừng 3D tương tác trực tiếp trên trình duyệt với điều khiển WASD, nhảy Space, xoay góc nhìn bằng chuột và tích hợp Genie 4 Live World.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
