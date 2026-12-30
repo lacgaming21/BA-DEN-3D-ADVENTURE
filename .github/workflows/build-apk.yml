@@ -1,5 +1,4 @@
-
-name: BA DEN 3D ADVENTURE - Build Debug APK
+name: BA DEN 3D ADVENTURE - Build & Release Debug APK
 
 on:
   push:
@@ -11,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-debug
+  group: android-debug-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,32 +18,49 @@ jobs:
     name: Build Android Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      apk_size: ${{ steps.verify_apk.outputs.size_human }}
+      apk_sha256: ${{ steps.verify_apk.outputs.sha256 }}
 
     steps:
       # 1. Get source code
       - name: Checkout source
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      # 2. Setup Node.js
+      # 2. Compute version from GitHub build run number
+      - name: Compute build version
+        id: meta
+        run: |
+          VERSION="v1.0.${GITHUB_RUN_NUMBER}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_name=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      # 3. Setup Node.js 22
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '22'
 
-      # 3. Setup Bun
+      # 4. Setup Bun
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
-      # 4. Setup Java
+      # 5. Setup Java (keep Java 21 required by @capacitor/android@7 / AGP 8.7+)
       - name: Setup Java
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
-      # 5. Setup Android SDK
+      # 6. Setup Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -52,11 +68,15 @@ jobs:
           accept-android-sdk-licenses: true
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      # 6. Install dependencies
+      # 7. Install dependencies
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # 7. Install Capacitor
+      # 8. Basic type/lint check before packaging
+      - name: Run TypeScript check
+        run: npm run lint
+
+      # 9. Install Capacitor 7 (without modifying committed package.json)
       - name: Install Capacitor
         run: |
           bun add --no-save \
@@ -64,22 +84,25 @@ jobs:
             @capacitor/cli@7 \
             @capacitor/android@7
 
-      # 8. Configure application
+      # 10. Configure Capacitor
       - name: Create Capacitor config
         run: |
           cat > capacitor.config.json <<'EOF'
           {
             "appId": "vn.novary.badenden",
             "appName": "BA DEN 3D ADVENTURE",
-            "webDir": "dist"
+            "webDir": "dist",
+            "server": {
+              "androidScheme": "https"
+            }
           }
           EOF
 
-      # 9. Build web application
+      # 11. Build web application
       - name: Build web application
         run: npm run build
 
-      # 10. Verify web build
+      # 12. Verify web build
       - name: Verify web build
         run: |
           test -f dist/index.html || {
@@ -87,23 +110,38 @@ jobs:
             exit 1
           }
 
-      # 11. Add Android platform
+      # 13. Add & sync Android platform
       - name: Add Android platform
         run: ./node_modules/.bin/cap add android
 
-      # 12. Sync Android
       - name: Sync Android
         run: ./node_modules/.bin/cap sync android
 
-      # 13. Build Debug APK
+      # 14. Stamp versionCode & versionName to match build number
+      - name: Update Android version
+        env:
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = "android/app/build.gradle";
+            let content = fs.readFileSync(path, "utf8");
+            content = content.replace(/versionCode\s+\d+/, `versionCode ${process.env.VERSION_CODE}`);
+            content = content.replace(/versionName\s+"[^"]*"/, `versionName "${process.env.VERSION_NAME}"`);
+            fs.writeFileSync(path, content, "utf8");
+          '
+
+      # 15. Build Android Debug APK (no signing keystore required)
       - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew --no-daemon clean assembleDebug
 
-      # 14. Verify APK
+      # 16. Verify APK exists, has valid size (>= 1 MB), and valid archive integrity
       - name: Verify APK
+        id: verify_apk
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
 
@@ -112,6 +150,15 @@ jobs:
             exit 1
           fi
 
+          SIZE_BYTES=$(stat -c%s "$APK")
+          MIN_BYTES=1048576
+          if [ "$SIZE_BYTES" -lt "$MIN_BYTES" ]; then
+            echo "ERROR: app-debug.apk is too small (${SIZE_BYTES} bytes < ${MIN_BYTES} bytes)"
+            exit 1
+          fi
+
+          unzip -tq "$APK"
+          SIZE_HUMAN=$(du -h "$APK" | cut -f1)
           ls -lh "$APK"
 
           mkdir -p release-assets
@@ -119,8 +166,12 @@ jobs:
 
           cd release-assets
           sha256sum app-debug.apk > SHA256SUMS.txt
+          SHA256=$(cut -d' ' -f1 SHA256SUMS.txt)
 
-      # 15. Upload APK
+          echo "size_human=${SIZE_HUMAN}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+
+      # 17. Upload verified APK artifact
       - name: Upload Debug APK
         uses: actions/upload-artifact@v7
         with:
@@ -128,3 +179,93 @@ jobs:
           path: release-assets/*
           retention-days: 30
           if-no-files-found: error
+
+  release:
+    name: Create GitHub Pre-release
+    needs: build
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout commit metadata
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Download verified APK artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: BA-DEN-3D-ADVENTURE-DEBUG-APK
+          path: release-assets
+
+      - name: Re-verify downloaded APK
+        run: |
+          APK="release-assets/app-debug.apk"
+          test -f "$APK" || { echo "ERROR: downloaded app-debug.apk missing"; exit 1; }
+          SIZE_BYTES=$(stat -c%s "$APK")
+          test "$SIZE_BYTES" -ge 1048576 || { echo "ERROR: invalid APK size (${SIZE_BYTES} bytes)"; exit 1; }
+
+      - name: Publish GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          APK_SIZE: ${{ needs.build.outputs.apk_size }}
+          APK_SHA256: ${{ needs.build.outputs.apk_sha256 }}
+        run: |
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          COMMIT_SUBJECT="$(git log -1 --pretty=%s)"
+          COMMIT_BODY="$(git log -1 --pretty=%b)"
+
+          {
+            printf '## BA DEN 3D ADVENTURE %s (Debug Pre-release)\n\n' "$VERSION"
+            printf -- '- **Commit:** `%s` (`%s`)\n' "$SHORT_SHA" "$GITHUB_SHA"
+            printf -- '- **Build:** `#%s`\n' "$GITHUB_RUN_NUMBER"
+            printf -- '- **APK Size:** `%s`\n' "$APK_SIZE"
+            printf -- '- **SHA-256:** `%s`\n\n' "$APK_SHA256"
+            printf '### Thay đổi trong bản này\n'
+            printf '%s\n' "$COMMIT_SUBJECT"
+            if [ -n "$COMMIT_BODY" ]; then
+              printf '\n%s\n' "$COMMIT_BODY"
+            fi
+          } > release-notes.md
+
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" \
+              release-assets/app-debug.apk \
+              release-assets/SHA256SUMS.txt \
+              --clobber
+            gh release edit "$VERSION" \
+              --prerelease \
+              --title "BA DEN 3D ADVENTURE ${VERSION} (Pre-release)" \
+              --notes-file release-notes.md
+          else
+            gh release create "$VERSION" \
+              release-assets/app-debug.apk \
+              release-assets/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "BA DEN 3D ADVENTURE ${VERSION} (Pre-release)" \
+              --notes-file release-notes.md
+          fi
+
+          RELEASE_URL="$(gh release view "$VERSION" --json url -q '.url')"
+          APK_URL="$(gh release view "$VERSION" --json assets -q '.assets[] | select(.name=="app-debug.apk") | .url')"
+
+          {
+            printf '### Release Published\n\n'
+            printf -- '- **Commit ID:** `%s`\n' "$SHORT_SHA"
+            printf -- '- **Build Status:** `success`\n'
+            printf -- '- **Version:** `%s`\n' "$VERSION"
+            printf -- '- **Release URL:** %s\n' "$RELEASE_URL"
+            printf -- '- **APK Download URL:** %s\n' "$APK_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Commit ID: ${SHORT_SHA}"
+          echo "Build status: success"
+          echo "Version: ${VERSION}"
+          echo "Release URL: ${RELEASE_URL}"
+          echo "APK download URL: ${APK_URL}"
