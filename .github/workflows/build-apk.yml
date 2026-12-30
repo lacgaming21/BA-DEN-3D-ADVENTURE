@@ -5,6 +5,16 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Kiểu tăng phiên bản SemVer (mặc định: patch)'
+        required: false
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: read
@@ -32,14 +42,97 @@ jobs:
         with:
           persist-credentials: false
 
-      # 2. Compute version from GitHub build run number
-      - name: Compute build version
+      # 2. Compute next SemVer version starting at 3.0.0 (never falls back to 1.0.x)
+      - name: Compute SemVer version
         id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP_TYPE: ${{ inputs.bump || 'patch' }}
+          REPO: ${{ github.repository }}
         run: |
-          VERSION="v1.0.${GITHUB_RUN_NUMBER}"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "version_name=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+
+          # Collect existing release tags (including pre-releases & drafts) and repository git tags (works for public & private repos)
+          RELEASE_TAGS="$(gh release list --repo "$REPO" --limit 1000 --json tagName -q '.[].tagName' 2>/dev/null || true)"
+          REMOTE_TAGS="$(gh api --paginate "repos/${REPO}/tags" --jq '.[].name' 2>/dev/null || true)"
+
+          RESULT="$(printf '%s\n%s\n' "$RELEASE_TAGS" "$REMOTE_TAGS" | node -e '
+            const fs = require("fs");
+            const raw = fs.readFileSync(0, "utf8");
+            const bump = (process.env.BUMP_TYPE || "patch").trim();
+            if (!["patch", "minor", "major"].includes(bump)) {
+              console.error("Invalid bump type:", bump);
+              process.exit(1);
+            }
+
+            const allTags = new Set(
+              raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+            );
+
+            const semverRe = /^v?(\d+)\.(\d+)\.(\d+)$/;
+            let best = null;
+            let maxCode = 0;
+
+            for (const t of allTags) {
+              const m = t.match(semverRe);
+              if (!m) continue;
+              const maj = Number(m[1]);
+              const min = Number(m[2]);
+              const pat = Number(m[3]);
+              if (min < 100 && pat < 100) {
+                const code = maj * 10000 + min * 100 + pat;
+                if (code > maxCode) maxCode = code;
+              }
+              // Only continue from SemVer >= 3.0.0; never fall back to 1.0.x
+              if (maj < 3) continue;
+              const tuple = [maj, min, pat];
+              if (
+                !best ||
+                tuple[0] > best[0] ||
+                (tuple[0] === best[0] && tuple[1] > best[1]) ||
+                (tuple[0] === best[0] && tuple[1] === best[1] && tuple[2] > best[2])
+              ) {
+                best = tuple;
+              }
+            }
+
+            let next;
+            if (!best) {
+              next = [3, 0, 0];
+            } else if (bump === "major") {
+              next = [best[0] + 1, 0, 0];
+            } else if (bump === "minor") {
+              next = [best[0], best[1] + 1, 0];
+            } else {
+              next = [best[0], best[1], best[2] + 1];
+            }
+
+            // Guarantee strictly unused tag
+            while (allTags.has(`v${next[0]}.${next[1]}.${next[2]}`) || allTags.has(`${next[0]}.${next[1]}.${next[2]}`)) {
+              next[2] += 1;
+            }
+
+            if (next[1] >= 100 || next[2] >= 100) {
+              console.error(`SemVer component overflow for versionCode formula: ${next.join(".")}`);
+              process.exit(1);
+            }
+
+            const versionName = `${next[0]}.${next[1]}.${next[2]}`;
+            const tag = `v${versionName}`;
+            const semverCode = next[0] * 10000 + next[1] * 100 + next[2];
+            const versionCode = Math.max(semverCode, maxCode + 1);
+
+            console.log(JSON.stringify({ tag, versionName, versionCode }));
+          ')"
+
+          TAG="$(echo "$RESULT" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(d.tag);')"
+          VERSION_NAME="$(echo "$RESULT" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(d.versionName);')"
+          VERSION_CODE="$(echo "$RESULT" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(d.versionCode);')"
+
+          echo "Computed SemVer: tag=${TAG}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}"
+          echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
 
       # 3. Setup Node.js 22
       - name: Setup Node.js
@@ -215,13 +308,29 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           APK_SIZE: ${{ needs.build.outputs.apk_size }}
           APK_SHA256: ${{ needs.build.outputs.apk_sha256 }}
+          REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+
+          # Never overwrite/delete an existing GitHub Release or duplicate an existing tag
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "ERROR: GitHub Release ${VERSION} already exists. Refusing to overwrite or delete."
+            exit 1
+          fi
+          if gh api "repos/${REPO}/git/ref/tags/${VERSION}" >/dev/null 2>&1; then
+            echo "ERROR: Git tag ${VERSION} already exists. Refusing to create duplicate tag."
+            exit 1
+          fi
+
+          VERSION_NAME="${VERSION#v}"
           SHORT_SHA="$(git rev-parse --short HEAD)"
           COMMIT_SUBJECT="$(git log -1 --pretty=%s)"
           COMMIT_BODY="$(git log -1 --pretty=%b)"
 
           {
-            printf '## BA DEN 3D ADVENTURE %s (Debug Pre-release)\n\n' "$VERSION"
+            printf '## BA DEN 3D ADVENTURE %s\n\n' "$VERSION"
+            printf -- '- **Version:** `%s`\n' "$VERSION_NAME"
+            printf -- '- **Tag:** `%s`\n' "$VERSION"
             printf -- '- **Commit:** `%s` (`%s`)\n' "$SHORT_SHA" "$GITHUB_SHA"
             printf -- '- **Build:** `#%s`\n' "$GITHUB_RUN_NUMBER"
             printf -- '- **APK Size:** `%s`\n' "$APK_SIZE"
@@ -233,24 +342,13 @@ jobs:
             fi
           } > release-notes.md
 
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release upload "$VERSION" \
-              release-assets/app-debug.apk \
-              release-assets/SHA256SUMS.txt \
-              --clobber
-            gh release edit "$VERSION" \
-              --prerelease \
-              --title "BA DEN 3D ADVENTURE ${VERSION} (Pre-release)" \
-              --notes-file release-notes.md
-          else
-            gh release create "$VERSION" \
-              release-assets/app-debug.apk \
-              release-assets/SHA256SUMS.txt \
-              --target "$GITHUB_SHA" \
-              --prerelease \
-              --title "BA DEN 3D ADVENTURE ${VERSION} (Pre-release)" \
-              --notes-file release-notes.md
-          fi
+          gh release create "$VERSION" \
+            release-assets/app-debug.apk \
+            release-assets/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "BA DEN 3D ADVENTURE ${VERSION}" \
+            --notes-file release-notes.md
 
           RELEASE_URL="$(gh release view "$VERSION" --json url -q '.url')"
           APK_URL="$(gh release view "$VERSION" --json assets -q '.assets[] | select(.name=="app-debug.apk") | .url')"
@@ -259,13 +357,13 @@ jobs:
             printf '### Release Published\n\n'
             printf -- '- **Commit ID:** `%s`\n' "$SHORT_SHA"
             printf -- '- **Build Status:** `success`\n'
-            printf -- '- **Version:** `%s`\n' "$VERSION"
+            printf -- '- **Version:** `%s` (`%s`)\n' "$VERSION_NAME" "$VERSION"
             printf -- '- **Release URL:** %s\n' "$RELEASE_URL"
             printf -- '- **APK Download URL:** %s\n' "$APK_URL"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "Commit ID: ${SHORT_SHA}"
           echo "Build status: success"
-          echo "Version: ${VERSION}"
+          echo "Version: ${VERSION_NAME} (${VERSION})"
           echo "Release URL: ${RELEASE_URL}"
           echo "APK download URL: ${APK_URL}"
